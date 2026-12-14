@@ -92,18 +92,16 @@ footer{text-align:center;color:var(--muted);font-size:13px;margin-top:26px;line-
 <div class="wrap">
 <header>
 <h1>Screenshot <span class="g">→ FEN</span></h1>
-<p class="sub">Upload a chess screenshot and get the FEN.</p>
 </header>
 
 <div class="card">
-<h2>1 · Add your screenshot</h2>
+<h2>Screenshot</h2>
 <div class="drop" id="drop">
 
-<p><strong style="color:var(--bright)">Tap to choose an image</strong><br>or drag &amp; drop it here, or paste (Ctrl+V)</p>
+<p><strong style="color:var(--bright)">Tap to choose an image</strong></p>
 </div>
 <input type="file" id="file" accept="image/*" class="hidden">
 <div id="stageWrap" class="hidden">
-<button class="btn big getFenBtn" id="getFenTop" style="margin:0 0 14px">Get FEN</button>
 <div id="stage">
 <img id="shot" alt="Your screenshot" draggable="false">
 <div id="box" class="hidden"><div class="grid"></div>
@@ -111,24 +109,21 @@ footer{text-align:center;color:var(--muted);font-size:13px;margin-top:26px;line-
 <div class="handle sw" data-h="sw"></div><div class="handle se" data-h="se"></div>
 </div>
 </div>
-<div class="getfen-sticky"><button class="btn big getFenBtn" id="getFen">Get FEN</button></div>
 <details id="adjust" class="hidden">
-<summary>Board box not fitting? Adjust it manually</summary>
+<summary>Adjust board box</summary>
 <div class="sliders">
 <label>Left / Right<input type="range" id="slX" min="0" max="1000" value="0"></label>
 <label>Up / Down<input type="range" id="slY" min="0" max="1000" value="0"></label>
 <label>Board size<input type="range" id="slS" min="50" max="1000" value="500"></label>
 </div>
-<p class="hint">Adjust mode is on: drag the green box (or its corner handles) so it fits the board exactly — the grid lines should sit on the square borders. Close this section to scroll over the image normally again. Then press Get FEN again.</p>
 <div class="row"><button class="btn ghost small" id="redetect">Auto-detect board again</button></div>
 </details>
-<div class="row" style="margin-top:12px"><button class="btn ghost small" id="newimg">New image</button></div>
+<div class="row" style="margin-top:12px"><button class="btn ghost small getFenBtn" id="getFen">Detect again</button><button class="btn ghost small" id="newimg">New image</button></div>
 </div>
 </div>
 
 <div class="card" id="posCard">
-<h2>2 · Check the position</h2>
-<p class="hint" style="margin-top:0">Tap any square to fix a wrong piece. A red dot means the detection was unsure there.</p>
+<h2>Position</h2>
 <div class="boardwrap">
 <div>
 <div id="board"></div>
@@ -146,7 +141,7 @@ footer{text-align:center;color:var(--muted);font-size:13px;margin-top:26px;line-
 <label><input type="checkbox" class="castle" value="k"> Black O-O</label>
 <label><input type="checkbox" class="castle" value="q"> Black O-O-O</label>
 </div>
-<p class="hint">Auto-filled from king/rook positions. Untick any that are not possible.</p></div>
+</div>
 <div class="row"><button class="btn ghost small" id="clearBoard">Clear board</button>
 <button class="btn ghost small" id="startPos">Starting position</button></div>
 </div>
@@ -154,7 +149,7 @@ footer{text-align:center;color:var(--muted);font-size:13px;margin-top:26px;line-
 </div>
 
 <div class="card">
-<h2>3 · FEN</h2>
+<h2>FEN</h2>
 <div id="fen">8/8/8/8/8/8/8/8 w - - 0 1</div>
 <div class="row" style="margin-top:14px">
 <button class="btn" id="copy">Copy FEN</button>
@@ -776,8 +771,7 @@ function loadImage(file){
     $("adjust").classList.add("hidden");
     $("adjust").open=false;
     $("stageWrap").classList.remove("adjusting");
-    setGetFenButtons("Get FEN",false);
-    buildTemplates(); /* warm up while user looks at the image */
+    getFen(); /* auto-detect as soon as the picture is loaded */
   };
   img.src=url;
 }
@@ -811,15 +805,15 @@ function getFen(){
         $("box").classList.remove("hidden");
         $("adjust").classList.remove("hidden");
         syncBoxUI();
-        setGetFenButtons("Get FEN again",false);
-        toast("Position detected ✓ Check the red dots");
+        setGetFenButtons("Detect again",false);
+        toast("Position detected ✓");
         $("posCard").scrollIntoView({behavior:"smooth",block:"start"});
       }catch(e){
-        toast("Detection failed — try a clearer screenshot");
+        toast("Detection failed");
       }finally{
         busy=false;
         if($("getFen").textContent==="Detecting…")
-          setGetFenButtons(state.detected?"Get FEN again":"Get FEN",false);
+          setGetFenButtons("Detect again",false);
       }
     });
   },40);
@@ -874,7 +868,6 @@ function clampBox(){
 $("drop").onclick=function(){$("file").click();};
 $("file").onchange=function(e){loadImage(e.target.files[0]);};
 $("getFen").onclick=getFen;
-$("getFenTop").onclick=getFen;
 $("adjust").addEventListener("toggle",function(){
   /* Dragging the box is only possible while this section is open;
      closing it returns the image to normal scroll-over behaviour. */
@@ -891,7 +884,7 @@ document.addEventListener("drop",function(e){
 document.addEventListener("paste",function(e){
   var items=(e.clipboardData||{}).items||[];
   for(var i=0;i<items.length;i++)if(items[i].type.indexOf("image")===0){
-    loadImage(items[i].getAsFile());toast("Pasted image loaded — press Get FEN");return;
+    loadImage(items[i].getAsFile());return;
   }
 });
 $("redetect").onclick=function(){state.box=null;getFen();};
