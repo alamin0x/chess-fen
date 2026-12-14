@@ -2,9 +2,9 @@
    - Makes the site installable (PWA) so Android can share images to it.
    - Intercepts the share-target POST, stashes the image in Cache Storage,
      then redirects to the page, which picks it up and auto-detects.
-   - Caches the app shell (and the engine, once fetched) for offline use. */
+   - Caches the app shell for offline use. */
 "use strict";
-var CACHE = "chess-fen-v1";
+var CACHE = "chess-fen-v2";
 var SHARE_CACHE = "chess-fen-shared";
 var SHELL = ["./", "./index.html", "./manifest.webmanifest",
              "./icons/icon-192.png", "./icons/icon-512.png"];
@@ -51,7 +51,7 @@ self.addEventListener("fetch", function (e) {
   if (e.request.method !== "GET" || url.origin !== self.location.origin) return;
 
   /* Network-first for the page itself so updates land immediately;
-     cache-first for static assets (icons, engine) so analysis works offline. */
+     cache-first for static assets (icons) for offline use. */
   var isPage = e.request.mode === "navigate" || /index\.html$/.test(url.pathname);
   if (isPage) {
     e.respondWith(
