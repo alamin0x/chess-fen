@@ -93,13 +93,13 @@ footer{text-align:center;color:var(--muted);font-size:13px;margin-top:26px;line-
 <div class="wrap">
 <header>
 <h1>Screenshot <span class="g">→ FEN</span></h1>
-<p class="sub">See a chess position in a video? Take a screenshot, drop it here, press Get FEN, and copy it into your practice app.</p>
+<p class="sub">Upload a chess screenshot and get the FEN.</p>
 </header>
 
 <div class="card">
 <h2>1 · Add your screenshot</h2>
 <div class="drop" id="drop">
-<div class="big">📸</div>
+
 <p><strong style="color:var(--bright)">Tap to choose an image</strong><br>or drag &amp; drop it here, or paste (Ctrl+V)</p>
 </div>
 <input type="file" id="file" accept="image/*" class="hidden">
@@ -121,7 +121,7 @@ footer{text-align:center;color:var(--muted);font-size:13px;margin-top:26px;line-
 <label>Board size<input type="range" id="slS" min="50" max="1000" value="500"></label>
 </div>
 <p class="hint">Adjust mode is on: drag the green box (or its corner handles) so it fits the board exactly — the grid lines should sit on the square borders. Close this section to scroll over the image normally again. Then press Get FEN again.</p>
-<div class="row"><button class="btn ghost small" id="redetect">↻ Auto-detect board again</button></div>
+<div class="row"><button class="btn ghost small" id="redetect">Auto-detect board again</button></div>
 </details>
 <div class="row" style="margin-top:12px"><button class="btn ghost small" id="newimg">New image</button></div>
 </div>
@@ -155,18 +155,17 @@ footer{text-align:center;color:var(--muted);font-size:13px;margin-top:26px;line-
 </div>
 
 <div class="card">
-<h2>3 · Copy the FEN</h2>
+<h2>3 · FEN</h2>
 <div id="fen">8/8/8/8/8/8/8/8 w - - 0 1</div>
 <div class="row" style="margin-top:14px">
-<button class="btn" id="copy">📋 Copy FEN</button>
-<a class="btn ghost" id="lichess" href="#" target="_blank" rel="noopener">Open in Lichess ↗</a>
+<button class="btn" id="copy">Copy FEN</button>
+<button class="btn" id="chessis">Copy and open Chessis</button>
+<a class="btn ghost" id="lichess" href="#" target="_blank" rel="noopener">Open in Lichess</a>
 </div>
 <div id="history"></div>
 </div>
 
-<footer>Everything runs on your phone — your screenshot never leaves this page.<br>
-Pieces: cburnett set by Colin M. L. Burnett (GPLv2+ / BSD), as used by Lichess.<br>
-Made for Mohammad · Rockstar Of Bd</footer>
+<footer>Made by Mohammad Al Amin<br>For personal use only.<br><span style="font-size:11px">Pieces: cburnett (GPLv2+/BSD)</span></footer>
 </div>
 <div id="toast"></div>
 
@@ -952,6 +951,18 @@ $("copy").onclick=function(){
     ta.select();try{document.execCommand("copy");done();}catch(e){toast("Copy failed — long-press the FEN");}
     ta.remove();
   }
+};
+$("chessis").onclick=function(){
+  var fen=currentFen();saveHistory(fen);
+  function openApp(){
+    toast("FEN copied. Paste it in Chessis.");
+    setTimeout(function(){
+      window.location.href="intent://#Intent;package=com.chessimprovement.chessis;end";
+    },350);
+  }
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(fen).then(openApp,openApp);
+  }else openApp();
 };
 function saveHistory(fen){
   var h=[];
