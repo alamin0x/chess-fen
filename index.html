@@ -191,8 +191,8 @@ footer{text-align:center;color:var(--muted);font-size:13px;margin-top:26px;line-
 <button class="btn ghost hidden" id="stopAnalyze">Stop</button>
 </div>
 <div class="checks" style="margin-top:14px">
-<label><input type="checkbox" id="engineReply"> Engine replies</label>
-<label><input type="checkbox" id="autoAnalyze"> Auto-analyze after move</label>
+<label><input type="checkbox" id="autoAnalyze" checked> Live best-move suggestion after my move</label>
+<label><input type="checkbox" id="engineReply"> Play vs engine (engine moves for opponent)</label>
 </div>
 <div class="opt" style="margin-top:14px"><div class="lbl">Depth</div>
 <div class="seg" id="segDepth"><button data-v="12">Fast · 12</button><button data-v="16" class="on">Normal · 16</button><button data-v="20">Deep · 20</button></div></div>
@@ -874,7 +874,7 @@ function pieceName(p){return (p===p.toUpperCase()?"w":"b")+p.toUpperCase();}
 var state={board:new Array(64).fill(null),conf:new Array(64).fill(1),turn:"w",orient:"w",view:"w",
            img:null,imgData:null,imgW:0,imgH:0,box:null,sel:-1,detected:false,
            ep:-1,half:0,full:1,mode:"move",moveSel:-1,legal:[],lastMove:null,
-           history:[],histIdx:0,promoPending:null};
+           history:[],histIdx:0,promoPending:null,engineColor:null};
 
 /* Render cburnett SVGs into mask templates at several scales/offsets. */
 var TEMPLATES=null,templatesPromise=null;
@@ -1049,8 +1049,17 @@ function playMove(m){
 function afterMove(){
   var legal=legalMoves(currentPos());
   if(!legal.length)return;
-  if($("engineReply").checked){requestEngineReply();}
-  else if($("autoAnalyze").checked){setTimeout(function(){$("analyze").click();},60);}
+  /* Play-vs-engine is opt-in and the engine only ever plays ONE side
+     (state.engineColor, fixed when the toggle is switched on). After it
+     moves, the turn flips back to Mohammad, so it can never loop and
+     play both sides by itself. Default mode: suggestion only. */
+  if($("engineReply").checked&&state.engineColor&&state.turn===state.engineColor){
+    requestEngineReply();return;
+  }
+  if($("autoAnalyze").checked){
+    var fen=currentFen();
+    setTimeout(function(){if(currentFen()===fen)$("analyze").click();},60);
+  }
 }
 function tapSquare(idx){
   if(state.mode==="edit"){selectSquare(idx);return;}
@@ -1483,7 +1492,8 @@ function onEngineLine(line){
     var uci=line.split(/\s+/)[1];
     if(window._replyFen){
       var fen=window._replyFen;window._replyFen=null;
-      if(fen===currentFen()&&uci&&uci!=="(none)"){
+      if(fen===currentFen()&&uci&&uci!=="(none)"&&
+         $("engineReply").checked&&state.turn===state.engineColor){
         var legal=legalMoves(currentPos());
         for(var i=0;i<legal.length;i++)
           if(moveUci(legal[i])===uci){playMove(legal[i]);break;}
@@ -1494,6 +1504,7 @@ function onEngineLine(line){
   }
 }
 function requestEngineReply(){
+  if(!$("engineReply").checked||state.turn!==state.engineColor)return;
   var fen=currentFen();
   window._replyFen=fen;
   $("moveStatus").textContent="Engine thinking…";
@@ -1530,6 +1541,16 @@ $("analyze").onclick=function(){
   });
 };
 $("stopAnalyze").onclick=function(){if(engine)engine.postMessage("stop");};
+$("engineReply").onchange=function(){
+  if(this.checked){
+    /* Mohammad keeps the side to move; engine takes the other side only. */
+    state.engineColor=state.turn==="w"?"b":"w";
+    toast("Play vs engine on — you play "+(state.turn==="w"?"White":"Black"));
+  }else{
+    state.engineColor=null;window._replyFen=null;
+    if(engine)engine.postMessage("stop");
+  }
+};
 seg("segDepth",function(v){analysisDepth=+v;});
 
 /* ---------- PWA: install + share target ---------- */
