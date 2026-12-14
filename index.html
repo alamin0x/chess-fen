@@ -249,7 +249,12 @@ function normalizeMask(mask,mw,mh){
   }
   var topCnt=0,topRows=Math.max(1,Math.round(bh*0.2));
   for(y=miny;y<miny+topRows;y++)for(x=minx;x<=maxx;x++)if(mask[y*mw+x])topCnt++;
-  return{grid:out,aspect:bw/bh,fill:cnt/(bw*bh),bw:bw,bh:bh,topFill:topCnt/(bw*topRows)};
+  var profile=[0.04,0.14,0.26,0.42,0.62,0.85].map(function(f){
+    var yy=miny+Math.min(bh-1,Math.floor(f*bh)),lo=-1,hi=-1;
+    for(var xx=minx;xx<=maxx;xx++)if(mask[yy*mw+xx]){if(lo<0)lo=xx;hi=xx;}
+    return lo<0?0:(hi-lo+1)/bw;
+  });
+  return{grid:out,aspect:bw/bh,fill:cnt/(bw*bh),bw:bw,bh:bh,topFill:topCnt/(bw*topRows),profile:profile};
 }
 var _dilCache=(typeof WeakMap!=="undefined")?new WeakMap():null;
 function maskScore(a,b){
@@ -346,6 +351,18 @@ function classifySquare(data,w,h,x0,y0,size,templates,bgOverride){
     s-=Math.abs(Math.log(norm.aspect/tp.aspect))*0.10;
     s-=Math.abs(norm.fill-tp.fill)*0.18;
     if(tp.topFill!==undefined)s-=Math.abs(norm.topFill-tp.topFill)*0.35;
+    if(tp.profile&&norm.profile){
+      var pd=0;for(var pi=0;pi<6;pi++)pd+=Math.abs(norm.profile[pi]-tp.profile[pi]);
+      s-=(pd/6)*0.55;
+    }
+    // pawn prior: pawns are the smallest piece on the board — low mask
+    // coverage with a narrow round head should not become a rook
+    if(tp.type==="P"&&frac>0.27&&frac<0.46&&norm.aspect>0.70)s+=0.045;
+    if(tp.type==="R"&&frac<0.44&&norm.topFill<0.62)s-=0.05;
+    if(tp.type==="P"&&norm.aspect>0.92)s-=0.06;
+    if(tp.type==="N"&&frac>0.60)s+=0.04;
+    if(tp.type==="B"&&frac>0.60)s-=0.04;
+    if(tp.type==="B"&&norm.fill<0.55&&norm.topFill<0.22)s+=0.05;
     var typicalH={P:0.62,N:0.74,B:0.80,R:0.74,Q:0.86,K:0.88}[tp.type]||0.8;
     s-=Math.abs((norm.bh||is)/is-typicalH)*0.22;
     if(s>bestScore){second=bestScore;bestScore=s;best=tp;}
@@ -354,7 +371,7 @@ function classifySquare(data,w,h,x0,y0,size,templates,bgOverride){
   var piece=isWhite?best.type:best.type.toLowerCase();
   var conf=Math.max(0,Math.min(1,bestScore*1.15+(bestScore-second)*0.8));
   if(conf<0.35&&frac<0.14)return{piece:null,conf:0.55,frac:frac,score:bestScore};
-  return{piece:piece,conf:conf,frac:frac,score:bestScore};
+  return{piece:piece,conf:conf,frac:frac,score:bestScore,relH:(norm.bh||0)/is,relW:(norm.bw||0)/is,aspect:norm.aspect,fill:norm.fill,topFill:norm.topFill};
 }
 function classifyBoard(data,w,h,box,templates){
   var out=[],sq=box.s/8;
@@ -377,6 +394,59 @@ function classifyBoard(data,w,h,box,templates){
   }
   return out;
 }
+
+/* Cburnett-style silhouettes (lichess/chess.com artwork proportions),
+   rasterised from simple shapes so they work without canvas/fonts.
+   Shape kinds: e=ellipse[cx,cy,rx,ry], r=rect[x,y,w,h], p=polygon. */
+var CBURNETT={
+ P:[{e:[50,30,15,15]},{p:[[36,43],[64,43],[68,54],[32,54]]},
+    {p:[[39,54],[61,54],[69,77],[31,77]]},{r:[25,77,50,11]}],
+ R:[{r:[25,21,13,17]},{r:[43.5,21,13,17]},{r:[62,21,13,17]},{r:[25,33,50,11]},
+    {p:[[31,44],[69,44],[65,73],[35,73]]},{r:[25,73,50,13]}],
+ N:[{p:[[33,87],[33,67],[24,54],[30,40],[42,22],[50,14],[55,24],[68,34],
+        [76,50],[72,58],[58,56],[57,70],[67,87]]}],
+ B:[{e:[50,13,6,6]},{e:[50,41,20,26]},{p:[[50,16],[68,42],[67,62],[33,62],[32,42]]},
+    {r:[30,60,40,9]},{p:[[36,69],[64,69],[72,77],[28,77]]},{r:[23,77,54,11]}],
+ Q:[{e:[19,30,7,7]},{e:[34,22,7,7]},{e:[50,19,7.5,7.5]},{e:[66,22,7,7]},
+    {e:[81,30,7,7]},{p:[[17,28],[83,28],[69,60],[31,60]]},
+    {p:[[34,60],[66,60],[73,77],[27,77]]},{r:[21,77,58,11]}],
+ K:[{r:[46,8,8,21]},{r:[39.5,14.5,21,7]},{e:[50,47,24,18]},
+    {p:[[24,34],[76,34],[68,62],[32,62]]},
+    {p:[[34,62],[66,62],[73,77],[27,77]]},{r:[21,77,58,11]}]
+};
+function _inPoly(px,py,poly){
+  var inside=false;
+  for(var i=0,j=poly.length-1;i<poly.length;j=i++){
+    var xi=poly[i][0],yi=poly[i][1],xj=poly[j][0],yj=poly[j][1];
+    if(((yi>py)!==(yj>py))&&(px<(xj-xi)*(py-yi)/(yj-yi)+xi))inside=!inside;
+  }
+  return inside;
+}
+function cburnettTemplates(){
+  var out=[];
+  Object.keys(CBURNETT).forEach(function(type){
+    [1,0.92].forEach(function(k){ // two size variants
+      var mask=new Uint8Array(100*100);
+      for(var y=0;y<100;y++)for(var x=0;x<100;x++){
+        var px=50+(x-50)/k,py=88-(88-y)/k,hit=0;
+        var shapes=CBURNETT[type];
+        for(var i=0;i<shapes.length&&!hit;i++){
+          var sh=shapes[i];
+          if(sh.e){var dx=(px-sh.e[0])/sh.e[2],dy=(py-sh.e[1])/sh.e[3];
+            if(dx*dx+dy*dy<=1)hit=1;}
+          else if(sh.r){if(px>=sh.r[0]&&px<sh.r[0]+sh.r[2]&&py>=sh.r[1]&&py<sh.r[1]+sh.r[3])hit=1;}
+          else if(_inPoly(px,py,sh.p))hit=1;
+        }
+        mask[y*100+x]=hit;
+      }
+      var n=normalizeMask(mask,100,100);
+      out.push({type:type,grid:n.grid,aspect:n.aspect,fill:n.fill,
+                topFill:n.topFill,profile:n.profile});
+    });
+  });
+  return out;
+}
+
 function boardToFen(board,turn,castling){
   var rows=[];
   for(var r=0;r<8;r++){
@@ -414,24 +484,26 @@ function buildTemplates(){
         if(cnt<200)return;
         var n=normalizeMask(mask,120,120);
         var hash=0;for(var hi=0;hi<576;hi++)hash=(hash*31+(n.grid[hi]?1:0))>>>0;
-        templates.push({type:type,grid:n.grid,aspect:n.aspect,fill:n.fill,topFill:n.topFill,hash:hash});
+        templates.push({type:type,grid:n.grid,aspect:n.aspect,fill:n.fill,topFill:n.topFill,profile:n.profile,hash:hash});
       });
     });
   });
   // drop tofu sets: identical mask shared by several piece types
   var byHash={};
   templates.forEach(function(t){(byHash[t.hash]=byHash[t.hash]||[]).push(t);});
-  return templates.filter(function(t){
+  var good=templates.filter(function(t){
     var group=byHash[t.hash];
     var types={};group.forEach(function(g){types[g.type]=1;});
     return Object.keys(types).length<3;
   });
+  return good.concat(cburnettTemplates());
 }
 var TEMPLATES=null;
 
 var $=function(id){return document.getElementById(id)};
 function toast(msg){var t=$("toast");t.textContent=msg;t.classList.add("show");
-  clearTimeout(t._h);t._h=setTimeout(function(){t.classList.remove("show")},2200);}
+  clearTimeout(t._h);t._h=setTimeout(hideToast,2200);}
+function hideToast(){var t=$("toast");clearTimeout(t._h);t.classList.remove("show");}
 
 /* ---------- board preview ---------- */
 function renderBoard(){
@@ -516,12 +588,16 @@ function loadImage(file){
   };
   img.src=url;
 }
+var detecting=false;
 function autoDetect(){
-  if(!state.imgData)return;
+  if(!state.imgData||detecting)return;
+  detecting=true;
   toast("Detecting board…");
   setTimeout(function(){
-    state.box=detectBoard(state.imgData.data,state.imgW,state.imgH);
-    syncBoxUI();analyze();
+    try{
+      state.box=detectBoard(state.imgData.data,state.imgW,state.imgH);
+      syncBoxUI();analyze();
+    }finally{detecting=false;}
   },30);
 }
 function syncBoxUI(){
@@ -546,7 +622,7 @@ function analyze(){
     var conf=res.map(function(r){return r.conf;});
     if(state.orient==="b"){board=board.slice().reverse();conf=conf.slice().reverse();}
     state.board=board;state.conf=conf;
-    autoCastling();renderBoard();
+    autoCastling();renderBoard();hideToast();
   },60);
 }
 function clampBox(){
