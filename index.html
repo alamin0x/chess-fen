@@ -33,7 +33,7 @@ h1 .g{color:var(--green2)}
    Box dragging is opt-in: only inside the manual-adjust mode below. */
 #stage{position:relative;margin:0 auto;max-width:640px;touch-action:pan-y;user-select:none;-webkit-user-select:none}
 #shot{width:100%;display:block;border-radius:8px;touch-action:pan-y;pointer-events:none}
-#box{position:absolute;border:3px solid var(--green2);border-radius:3px;box-shadow:0 0 0 9999px rgba(0,0,0,.45);pointer-events:none;touch-action:pan-y}
+#box{position:absolute;border:3px solid var(--green2);border-radius:3px;box-shadow:0 0 0 2px rgba(0,0,0,.35),0 4px 18px rgba(0,0,0,.35);pointer-events:none;touch-action:pan-y}
 #stageWrap.adjusting #box{pointer-events:auto;touch-action:none;cursor:move}
 #stageWrap.adjusting .handle{pointer-events:auto;touch-action:none}
 .getfen-sticky{position:sticky;bottom:12px;z-index:20;padding-top:2px}
@@ -42,7 +42,6 @@ h1 .g{color:var(--green2)}
  repeating-linear-gradient(to right,transparent 0,transparent calc(12.5% - 1px),rgba(125,179,58,.6) calc(12.5% - 1px),rgba(125,179,58,.6) 12.5%),
  repeating-linear-gradient(to bottom,transparent 0,transparent calc(12.5% - 1px),rgba(125,179,58,.6) calc(12.5% - 1px),rgba(125,179,58,.6) 12.5%)}
 .handle{position:absolute;width:34px;height:34px;background:var(--green2);border:3px solid #1c2b0c;border-radius:50%;cursor:nwse-resize;z-index:2;pointer-events:none;touch-action:pan-y}
-#stageWrap:not(.adjusting) .handle{opacity:.55}
 .handle.nw{left:-18px;top:-18px}.handle.ne{right:-18px;top:-18px;cursor:nesw-resize}
 .handle.sw{left:-18px;bottom:-18px;cursor:nesw-resize}.handle.se{right:-18px;bottom:-18px}
 .hint{color:var(--muted);font-size:13px;line-height:1.55;margin-top:10px}
@@ -159,7 +158,6 @@ footer{text-align:center;color:var(--muted);font-size:13px;margin-top:26px;line-
 <div id="fen">8/8/8/8/8/8/8/8 w - - 0 1</div>
 <div class="row" style="margin-top:14px">
 <button class="btn" id="copy">Copy FEN</button>
-<button class="btn" id="chessis">Copy and open Chessis</button>
 <a class="btn ghost" id="lichess" href="#" target="_blank" rel="noopener">Open in Lichess</a>
 </div>
 <div id="history"></div>
@@ -951,18 +949,6 @@ $("copy").onclick=function(){
     ta.select();try{document.execCommand("copy");done();}catch(e){toast("Copy failed — long-press the FEN");}
     ta.remove();
   }
-};
-$("chessis").onclick=function(){
-  var fen=currentFen();saveHistory(fen);
-  function openApp(){
-    toast("FEN copied. Paste it in Chessis.");
-    setTimeout(function(){
-      window.location.href="intent://#Intent;package=com.chessimprovement.chessis;end";
-    },350);
-  }
-  if(navigator.clipboard&&navigator.clipboard.writeText){
-    navigator.clipboard.writeText(fen).then(openApp,openApp);
-  }else openApp();
 };
 function saveHistory(fen){
   var h=[];
