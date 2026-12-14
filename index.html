@@ -327,7 +327,11 @@ function classifyPatch(patch,bg,templates){
     i=y*TS+x;
     if(x<2||y<2||x>=TS-2||y>=TS-2)continue;
     var dr=patch[i*3]-bg[0],dg=patch[i*3+1]-bg[1],db=patch[i*3+2]-bg[2];
-    if(dr*dr+dg*dg+db*db>36*36){
+    /* exclude very saturated overlay pixels (video arrows / red rings):
+       board colours and piece fills are never this saturated */
+    var mx=Math.max(patch[i*3],patch[i*3+1],patch[i*3+2]),
+        mn=Math.min(patch[i*3],patch[i*3+1],patch[i*3+2]);
+    if(dr*dr+dg*dg+db*db>36*36&&mx-mn<=130){
       mask[i]=1;maskCnt++;
       lumSum+=_lum(patch[i*3],patch[i*3+1],patch[i*3+2]);
     }
@@ -335,7 +339,7 @@ function classifyPatch(patch,bg,templates){
   var frac=maskCnt/(TS*TS);
   if(frac<0.02)return{piece:null,conf:0.95,frac:frac};
   var dm=dilateMask(mask);
-  var scores={},j,t;
+  var scores={},interior={},j,t;
   for(j=0;j<templates.length;j++){
     t=templates[j];
     var inter=0,hitT=0,hitM=0,k;
@@ -346,20 +350,34 @@ function classifyPatch(patch,bg,templates){
     var iou=union?inter/union:0;
     var cov=((t.cnt?hitT/t.cnt:0)+(maskCnt?hitM/maskCnt:0))/2;
     var s=iou*0.6+cov*0.4;
-    if(scores[t.piece]===undefined||s>scores[t.piece])scores[t.piece]=s;
+    if(scores[t.piece]===undefined||s>scores[t.piece]){
+      scores[t.piece]=s;
+      /* mean luminance INSIDE this template: white fill is bright, black
+         fill is dark, whatever the square colour. (Mask-only luminance
+         fails for white pieces on light squares: only the black outline
+         differs from the background, so the mask looks "black".) */
+      var brightIn=0,lumIn=0;
+      for(k=0;k<t.idx.length;k++){
+        var pi=t.idx[k]*3;
+        var ll=_lum(patch[pi],patch[pi+1],patch[pi+2]);
+        lumIn+=ll;
+        if(ll>170)brightIn++;
+      }
+      interior[t.piece]=t.cnt?[brightIn/t.cnt,lumIn/t.cnt]:[0,0];
+    }
   }
-  /* colour: mean luminance of piece pixels. White cburnett pieces have heavy
-     black detail, so this beats light/dark pixel counting (white Q mean ~110,
-     black Q ~45). */
-  var isWhite=(lumSum/Math.max(1,maskCnt))>95;
-  var best=null,bestScore=-1,second=-1;
+  var best=null,bestScore=-1,bestRaw=-1,second=-1;
   Object.keys(scores).forEach(function(piece){
-    if((piece[0]==="w")!==isWhite)return;
-    var s=scores[piece];
-    if(s>bestScore){second=bestScore;bestScore=s;best=piece;}
+    var raw=scores[piece],inn=interior[piece];
+    var colEv=0.5*Math.max(-1,Math.min(1,(inn[0]-0.34)/0.25))
+             +0.5*Math.max(-1,Math.min(1,(inn[1]-105)/55));
+    var colBonus=0.18*(piece[0]==="w"?colEv:-colEv);
+    var s=raw+colBonus;
+    if(s>bestScore){second=bestScore;bestScore=s;bestRaw=raw;best=piece;}
     else if(s>second)second=s;
   });
-  if(!best||bestScore<0.30)return{piece:null,conf:0.5,frac:frac,score:bestScore};
+  if(!best||bestRaw<0.40)return{piece:null,conf:0.5,frac:frac,score:bestRaw};
+  var isWhite=best[0]==="w";
   var type=best[1];
   var conf=Math.max(0,Math.min(1,(bestScore-0.35)/0.5+(bestScore-second)*0.6));
   return{piece:isWhite?type:type.toLowerCase(),conf:conf,frac:frac,score:bestScore};
@@ -445,6 +463,11 @@ function classifyBoard(data,w,h,box,templates,fast){
 /* Final alignment: try small box offsets and keep the one whose squares
    match the piece templates best overall. Uses a template subset for speed. */
 function refineByClassify(data,w,h,box,templates){
+  /* keep the box inside the image (full-width boards can overshoot) */
+  if(box.s>w){box={x:0,y:box.y-(box.s-w)/2,s:w};}
+  if(box.s>h){box={x:box.x-(box.s-h)/2,y:0,s:h};}
+  box={x:Math.max(0,Math.min(w-box.s,box.x)),
+       y:Math.max(0,Math.min(h-box.s,box.y)),s:box.s};
   var sub=templates.filter(function(t){
     return t.scale===undefined||((t.scale===0.92||t.scale===1.0)&&t.off[0]===0&&t.off[1]===0);
   });
@@ -464,6 +487,7 @@ function refineByClassify(data,w,h,box,templates){
         var cand={x:best.x+dirs[i][0]*box.s,y:best.y+dirs[i][1]*box.s,
                   s:best.s*(1+dirs[i][2])};
         if(Math.abs(cand.x-box.x)>box.s*0.02||Math.abs(cand.y-box.y)>box.s*0.02)continue;
+        if(cand.x<-2||cand.y<-2||cand.x+cand.s>w+2||cand.y+cand.s>h+2)continue;
         var sc=totalScore(cand);
         if(sc>bestScore){bestScore=sc;best=cand;improved=true;}
       }
@@ -512,6 +536,8 @@ function _labelMask(data,w,h,box,vr,vc,corner,bgPar){
   var labelCol=bgPar[1-((vr+vc)%2)];
   var rx0,ry0,rx1,ry1;
   if(corner==="br"){rx0=0.58;ry0=0.58;rx1=0.99;ry1=0.99;}
+  else if(corner==="bl"){rx0=0.01;ry0=0.58;rx1=0.42;ry1=0.99;}
+  else if(corner==="tr"){rx0=0.58;ry0=0.01;rx1=0.99;ry1=0.42;}
   else{rx0=0.01;ry0=0.01;rx1=0.42;ry1=0.42;}
   var mw=Math.max(4,Math.round((rx1-rx0)*sq)),mh=Math.max(4,Math.round((ry1-ry0)*sq));
   var mask=new Uint8Array(mw*mh),cnt=0;
@@ -541,24 +567,33 @@ function detectOrientation(data,w,h,box,res){
   var bgPar=[0,1].map(function(p){
     return[_median(par[p][0]),_median(par[p][1]),_median(par[p][2])];});
   var scoreW=0,scoreB=0,labels=0;
-  /* file letters, bottom row: white-bottom a..h, black-bottom h..a */
-  for(var c2=0;c2<8;c2++){
-    if(res&&res[7*8+c2].piece)continue; /* piece covers the label */
-    var norm=_labelMask(data,w,h,box,7,c2,"br",bgPar);
-    if(!norm)continue;
-    labels++;
-    scoreW+=_glyphScore(norm,"abcdefgh"[c2]);
-    scoreB+=_glyphScore(norm,"abcdefgh"[7-c2]);
-  }
-  /* rank numbers, left column: white-bottom 8..1, black-bottom 1..8 */
-  for(var r2=0;r2<8;r2++){
-    if(res&&res[r2*8].piece)continue;
-    var norm2=_labelMask(data,w,h,box,r2,0,"tl",bgPar);
-    if(!norm2)continue;
-    labels++;
-    scoreW+=_glyphScore(norm2,String(8-r2));
-    scoreB+=_glyphScore(norm2,String(r2+1));
-  }
+  /* file letters, bottom row: white-bottom a..h, black-bottom h..a.
+     Chess.com puts them bottom-right, Lichess bottom-left: try both and
+     keep the corner whose glyphs match letters best overall. */
+  ["br","bl"].forEach(function(corner){
+    var sW=0,sB=0,n=0;
+    for(var c2=0;c2<8;c2++){
+      var norm=_labelMask(data,w,h,box,7,c2,corner,bgPar);
+      if(!norm)continue;
+      n++;
+      sW+=_glyphScore(norm,"abcdefgh"[c2]);
+      sB+=_glyphScore(norm,"abcdefgh"[7-c2]);
+    }
+    if(n&&Math.max(sW,sB)>Math.max(scoreW,scoreB)){scoreW=sW;scoreB=sB;labels=n;}
+  });
+  /* rank numbers: left column top-left (Chess.com) or right column
+     top-right (Lichess): white-bottom 8..1, black-bottom 1..8 */
+  [[0,"tl"],[7,"tr"]].forEach(function(cfg){
+    var sW=0,sB=0,n=0;
+    for(var r2=0;r2<8;r2++){
+      var norm2=_labelMask(data,w,h,box,r2,cfg[0],cfg[1],bgPar);
+      if(!norm2)continue;
+      n++;
+      sW+=_glyphScore(norm2,String(8-r2));
+      sB+=_glyphScore(norm2,String(r2+1));
+    }
+    if(n>=2){scoreW+=sW;scoreB+=sB;labels+=n;}
+  });
   if(labels>=2&&Math.abs(scoreW-scoreB)>0.25){
     return{orient:scoreW>scoreB?"w":"b",source:"coords",
            scoreW:+scoreW.toFixed(2),scoreB:+scoreB.toFixed(2),labels:labels};
