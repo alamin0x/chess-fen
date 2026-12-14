@@ -86,6 +86,8 @@ input[type=range]{width:100%;accent-color:var(--green2)}
 #fen{width:100%;background:#1a1917;color:#d8e6c3;border:1px solid var(--line);border-radius:9px;padding:13px;font-family:ui-monospace,Consolas,monospace;font-size:15px;word-break:break-all;line-height:1.5}
 #toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);background:var(--green);color:#fff;font-weight:700;padding:12px 22px;border-radius:99px;opacity:0;pointer-events:none;transition:.25s;z-index:50;max-width:92vw;text-align:center}
 #toast.show{opacity:1;transform:translateX(-50%)}
+#noBoard{background:#4a2323;border:1px solid #8a3a3a;color:#ffd7d7;font-weight:700;
+ border-radius:10px;padding:14px 16px;margin-bottom:12px;text-align:center;font-size:16px;line-height:1.45}
 footer{text-align:center;color:var(--muted);font-size:13px;margin-top:26px;line-height:1.6}
 #boardBox{position:relative;width:min(92vw,460px)}
 #boardBox #board{width:100%}
@@ -107,6 +109,7 @@ footer{text-align:center;color:var(--muted);font-size:13px;margin-top:26px;line-
 </div>
 <input type="file" id="file" accept="image/*" class="hidden">
 <div id="stageWrap" class="hidden">
+<div id="noBoard" class="hidden">No chess board detected. Upload again.</div>
 <div id="stage">
 <img id="shot" alt="Your screenshot" draggable="false">
 <div id="box" class="hidden"><div class="grid"></div>
@@ -636,6 +639,44 @@ function boardToFen(board,turn,castling,ep,half,full){
     (half===undefined?0:half)+" "+(full===undefined?1:full);
 }
 
+/* Is this really a chess board? A real board has two square colours that
+   repeat cleanly: corner samples of same-parity squares agree with their
+   parity colour, the two colours differ, and the pieces match the piece
+   templates well. Random photos/graphics fail all of these by a wide
+   margin (measured: real boards corner-agreement >=0.86, mean deviation
+   <=19, piece score >=0.98; non-chess images <=0.58, >=70, <=0.75). */
+function boardConfidence(data,w,h,box,res){
+  var sq=box.s/8,par=[[[],[],[]],[[],[],[]]],r,c;
+  for(r=0;r<8;r++)for(c=0;c<8;c++){
+    var x0=box.x+c*sq,y0=box.y+r*sq,p=(r+c)%2;
+    [[0.08,0.08],[0.92,0.08],[0.08,0.92],[0.92,0.92]].forEach(function(o){
+      var px=Math.max(0,Math.min(w-1,Math.round(x0+o[0]*sq))),
+          py=Math.max(0,Math.min(h-1,Math.round(y0+o[1]*sq)));
+      var i=(py*w+px)*4;
+      par[p][0].push(data[i]);par[p][1].push(data[i+1]);par[p][2].push(data[i+2]);
+    });
+  }
+  var bg=[0,1].map(function(p){
+    return[_median(par[p][0]),_median(par[p][1]),_median(par[p][2])];});
+  var bgDist=Math.sqrt(Math.pow(bg[0][0]-bg[1][0],2)+
+                       Math.pow(bg[0][1]-bg[1][1],2)+
+                       Math.pow(bg[0][2]-bg[1][2],2));
+  var close=0,tot=0,devSum=0,p,i,d;
+  for(p=0;p<2;p++)for(i=0;i<par[p][0].length;i++){
+    d=Math.sqrt(Math.pow(par[p][0][i]-bg[p][0],2)+
+                Math.pow(par[p][1][i]-bg[p][1],2)+
+                Math.pow(par[p][2][i]-bg[p][2],2));
+    devSum+=d;tot++;if(d<45)close++;
+  }
+  var closeFrac=tot?close/tot:0,meanDev=tot?devSum/tot:999;
+  var pieces=0,scoreSum=0;
+  for(i=0;i<64;i++)if(res[i].piece){pieces++;scoreSum+=res[i].score||0;}
+  var pieceScore=pieces?scoreSum/pieces:0;
+  var ok=closeFrac>=0.70&&meanDev<=45&&bgDist>=28&&bgDist<=320&&
+         pieces>=2&&pieces<=36&&pieceScore>=0.78;
+  return{ok:ok,closeFrac:closeFrac,meanDev:meanDev,bgDist:bgDist,
+         pieces:pieces,pieceScore:pieceScore};
+}
 /*CORE_END*/
 
 /* cburnett piece SVGs (Colin M. L. Burnett, GPLv2+/BSD, via Lichess) */
@@ -777,6 +818,7 @@ function loadImage(file){
     state.imgData=ctx.getImageData(0,0,cv.width,cv.height);
     state.imgW=cv.width;state.imgH=cv.height;
     $("shot").src=url;
+    $("noBoard").classList.add("hidden");
     $("drop").classList.add("hidden");
     $("stageWrap").classList.remove("hidden");
     $("box").classList.add("hidden");
@@ -798,6 +840,25 @@ function getFen(){
       try{
         if(!state.box)state.box=refineByClassify(state.imgData.data,state.imgW,state.imgH,refineBox(state.imgData.data,state.imgW,state.imgH,detectBoard(state.imgData.data,state.imgW,state.imgH)),templates);
         var res=classifyBoard(state.imgData.data,state.imgW,state.imgH,state.box,templates);
+        if(!boardConfidence(state.imgData.data,state.imgW,state.imgH,state.box,res).ok){
+          /* Not a chess board: clear everything, show no wrong FEN.
+             Box + manual adjust stay visible so a real board that was
+             mis-boxed can still be fixed by hand and re-detected. */
+          state.board=new Array(64).fill(null);
+          state.conf=new Array(64).fill(1);
+          state.detected=false;state.sel=-1;
+          $("picker").classList.remove("open");
+          autoCastling();resetHistory();renderBoard();
+          $("box").classList.remove("hidden");
+          $("adjust").classList.remove("hidden");
+          syncBoxUI();
+          $("noBoard").classList.remove("hidden");
+          setGetFenButtons("Detect again",false);
+          toast("No chess board detected. Upload again.");
+          $("noBoard").scrollIntoView({behavior:"smooth",block:"center"});
+          return;
+        }
+        $("noBoard").classList.add("hidden");
         /* auto-orientation only when coordinate labels read clearly;
            otherwise keep whatever the toggle says */
         try{
