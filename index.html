@@ -6,6 +6,10 @@
 <title>Chess Screenshot to FEN</title>
 <meta name="description" content="Upload a chess board screenshot and get the FEN to copy into your practice app.">
 <meta name="theme-color" content="#161512">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 :root{--bg:#161512;--card:#262421;--card2:#302e2a;--line:#3d3a35;--text:#bababa;--bright:#e8e8e8;--muted:#8a8782;--green:#629924;--green2:#7db33a;--light:#f0d9b5;--dark:#b58863}
@@ -85,6 +89,16 @@ input[type=range]{width:100%;accent-color:var(--green2)}
 #toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);background:var(--green);color:#fff;font-weight:700;padding:12px 22px;border-radius:99px;opacity:0;pointer-events:none;transition:.25s;z-index:50;max-width:92vw;text-align:center}
 #toast.show{opacity:1;transform:translateX(-50%)}
 footer{text-align:center;color:var(--muted);font-size:13px;margin-top:26px;line-height:1.6}
+#boardBox{position:relative;width:min(92vw,460px)}
+#boardBox #board{width:100%}
+#arrow{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3}
+.evalbar{height:18px;border-radius:6px;background:#111;border:1px solid var(--line);overflow:hidden;position:relative;margin-top:14px}
+.evalbar .w{height:100%;background:#e8e8e8;transition:width .4s}
+.evalbar .t{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#629924;mix-blend-mode:normal;text-shadow:0 0 4px rgba(0,0,0,.6)}
+.bestmove{font-size:22px;font-weight:800;color:var(--bright);margin-top:12px}
+.line{padding:8px 0;border-bottom:1px solid var(--line);font-size:14px;line-height:1.5}
+.line b{color:var(--green2)}
+.line code{color:var(--muted);font-family:ui-monospace,Consolas,monospace;font-size:13px;word-break:break-all}
 @media(max-width:560px){.card{padding:13px}.drop{padding:24px 12px}}
 </style>
 </head>
@@ -92,6 +106,7 @@ footer{text-align:center;color:var(--muted);font-size:13px;margin-top:26px;line-
 <div class="wrap">
 <header>
 <h1>Screenshot <span class="g">→ FEN</span></h1>
+<div class="row" style="justify-content:center;margin-top:10px"><button class="btn ghost small hidden" id="installBtn">Install app</button></div>
 </header>
 
 <div class="card">
@@ -126,7 +141,7 @@ footer{text-align:center;color:var(--muted);font-size:13px;margin-top:26px;line-
 <h2>Position</h2>
 <div class="boardwrap">
 <div>
-<div id="board"></div>
+<div id="boardBox"><div id="board"></div><svg id="arrow" viewBox="0 0 8 8" preserveAspectRatio="none"></svg></div>
 <button class="btn ghost" id="flipBoard" style="width:min(92vw,460px);margin-top:12px">↻ Rotate board</button>
 <div id="picker"><div class="lbl" id="pickerLbl">Choose piece</div><div class="pieces" id="pickerPieces"></div></div>
 </div>
@@ -149,6 +164,21 @@ footer{text-align:center;color:var(--muted);font-size:13px;margin-top:26px;line-
 </div>
 </div>
 
+<div class="card" id="analysisCard">
+<h2>Analysis</h2>
+<div class="row">
+<button class="btn" id="analyze">Analyze — best move</button>
+<button class="btn ghost hidden" id="stopAnalyze">Stop</button>
+</div>
+<div class="opt" style="margin-top:14px"><div class="lbl">Depth</div>
+<div class="seg" id="segDepth"><button data-v="12">Fast · 12</button><button data-v="16" class="on">Normal · 16</button><button data-v="20">Deep · 20</button></div></div>
+<div id="analysisOut" class="hidden">
+<div class="evalbar"><div class="w" id="evalFill" style="width:50%"></div><div class="t" id="evalText">0.0</div></div>
+<div class="bestmove" id="bestMove"></div>
+<div id="lines"></div>
+</div>
+</div>
+
 <div class="card">
 <h2>FEN</h2>
 <div id="fen">8/8/8/8/8/8/8/8 w - - 0 1</div>
@@ -159,7 +189,7 @@ footer{text-align:center;color:var(--muted);font-size:13px;margin-top:26px;line-
 <div id="history"></div>
 </div>
 
-<footer>Made by Mohammad Al Amin<br>For personal use only.<br><span style="font-size:11px">Pieces: cburnett (GPLv2+/BSD)</span></footer>
+<footer>Made by Mohammad Al Amin<br>For personal use only.<br><span style="font-size:11px">Pieces: cburnett (GPLv2+/BSD) · Engine: Stockfish 10 (GPLv3)</span></footer>
 </div>
 <div id="toast"></div>
 
@@ -750,6 +780,7 @@ function autoCastling(){
 function currentFen(){return boardToFen(state.board,state.turn,castlingString());}
 function updateFen(){
   var fen=currentFen();
+  if(window._analysisFen&&window._analysisFen!==fen)clearAnalysis();
   $("fen").textContent=fen;
   $("lichess").href="https://lichess.org/analysis/standard/"+fen.replace(/ /g,"_");
 }
@@ -935,6 +966,7 @@ $("flipBoard").onclick=function(){
      180 degrees together; the position and FEN stay exactly the same. */
   state.view=state.view==="w"?"b":"w";
   renderBoard();
+  if(analysisLines[1]&&analysisLines[1].pv.length)drawArrow(analysisLines[1].pv[0]);
   toast(state.view==="b"?"Black at bottom":"White at bottom");
 };
 document.querySelectorAll(".castle").forEach(function(cb){cb.onchange=updateFen;});
@@ -988,6 +1020,149 @@ function renderHistory(){
     div.appendChild(code);div.appendChild(btn);wrap.appendChild(div);
   });
 }
+
+/* ---------- Stockfish analysis (lazy-loaded, on-device) ---------- */
+var engine=null,engineReady=false,analyzing=false,analysisDepth=16,analysisLines={};
+function clearAnalysis(){
+  window._analysisFen=null;analysisLines={};
+  $("arrow").innerHTML="";$("analysisOut").classList.add("hidden");
+  if(analyzing&&engine)engine.postMessage("stop");
+}
+function sqXY(sq){
+  var f="abcdefgh".indexOf(sq[0]),r=8-(+sq[1]);
+  if(state.view==="b"){f=7-f;r=7-r;}
+  return [f+0.5,r+0.5];
+}
+function drawArrow(uci){
+  var a=sqXY(uci.slice(0,2)),b=sqXY(uci.slice(2,4));
+  var dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy)||1;
+  var ux=dx/len,uy=dy/len,px=-uy,py=ux;
+  var tip=[b[0]-ux*0.08,b[1]-uy*0.08];
+  var base=[b[0]-ux*0.42,b[1]-uy*0.42];
+  var start=[a[0]+ux*0.18,a[1]+uy*0.18];
+  function pt(p){return p[0].toFixed(3)+","+p[1].toFixed(3);}
+  $("arrow").innerHTML=
+    '<polygon fill="rgba(98,153,36,.85)" points="'+
+    pt([start[0]+px*0.11,start[1]+py*0.11])+" "+
+    pt([base[0]+px*0.11,base[1]+py*0.11])+" "+
+    pt([base[0]+px*0.30,base[1]+py*0.30])+" "+
+    pt(tip)+" "+
+    pt([base[0]-px*0.30,base[1]-py*0.30])+" "+
+    pt([base[0]-px*0.11,base[1]-py*0.11])+" "+
+    pt([start[0]-px*0.11,start[1]-py*0.11])+'"/>';
+}
+function evalLabel(score,turn){
+  /* score from side-to-move perspective -> label from White perspective */
+  var sign=turn==="w"?1:-1;
+  if(score.mate!==undefined){
+    var m=score.mate*sign;
+    return (m>0?"White mates in ":"Black mates in ")+Math.abs(score.mate);
+  }
+  var cp=score.cp*sign/100;
+  return (cp>0?"+":"")+cp.toFixed(1)+(Math.abs(cp)<0.3?" · equal":cp>0?" · White better":" · Black better");
+}
+function evalPct(score,turn){
+  var sign=turn==="w"?1:-1;
+  if(score.mate!==undefined)return score.mate*sign>0?100:0;
+  var cp=score.cp*sign;
+  return Math.round(100/(1+Math.exp(-cp/350)));
+}
+function renderAnalysis(){
+  var turn=window._analysisTurn||state.turn;
+  var lines=[1,2,3].map(function(i){return analysisLines[i];}).filter(Boolean);
+  if(!lines.length)return;
+  $("analysisOut").classList.remove("hidden");
+  var top=lines[0];
+  $("evalFill").style.width=evalPct(top.score,turn)+"%";
+  $("evalText").textContent=evalLabel(top.score,turn);
+  if(top.pv&&top.pv.length){
+    $("bestMove").textContent="Best: "+top.pv[0].slice(0,2)+" → "+top.pv[0].slice(2,4)+
+      (top.pv[0].length>4?" = "+top.pv[0][4].toUpperCase():"");
+    drawArrow(top.pv[0]);
+  }
+  $("lines").innerHTML=lines.map(function(l,i){
+    return '<div class="line"><b>'+(i+1)+'. '+evalLabel(l.score,turn)+'</b> '+
+      '<span style="color:var(--muted)">depth '+l.depth+'</span><br><code>'+
+      l.pv.slice(0,10).join(" ")+'</code></div>';
+  }).join("");
+}
+function ensureEngine(){
+  if(engine)return Promise.resolve();
+  return new Promise(function(resolve,reject){
+    try{engine=new Worker("engine/stockfish.wasm.js");}
+    catch(e){reject(e);return;}
+    var done=false;
+    engine.onmessage=function(e){
+      var line=String(e.data);
+      if(line==="uciok"){engine.postMessage("setoption name MultiPV value 3");
+        engine.postMessage("setoption name Hash value 32");
+        engine.postMessage("isready");}
+      else if(line==="readyok"&&!done){done=true;engineReady=true;resolve();}
+      else onEngineLine(line);
+    };
+    engine.onerror=function(err){if(!done){done=true;reject(err);}};
+    engine.postMessage("uci");
+    setTimeout(function(){if(!done){done=true;reject(new Error("timeout"));}},20000);
+  });
+}
+function onEngineLine(line){
+  var m;
+  if((m=line.match(/^info depth (\d+).*? multipv (\d+).*? score (cp|mate) (-?\d+).*? pv (.+)$/))){
+    analysisLines[+m[2]]={depth:+m[1],
+      score:m[3]==="cp"?{cp:+m[4]}:{mate:+m[4]},
+      pv:m[5].trim().split(/\s+/)};
+    renderAnalysis();
+  }else if(/^bestmove/.test(line)){
+    analyzing=false;
+    $("analyze").disabled=false;$("analyze").textContent="Analyze — best move";
+    $("stopAnalyze").classList.add("hidden");
+    renderAnalysis();
+  }
+}
+$("analyze").onclick=function(){
+  var fen=currentFen();
+  if(!/[Kk]/.test(fen)){toast("No king on the board — check the position");return;}
+  $("analyze").disabled=true;$("analyze").textContent="Loading engine…";
+  ensureEngine().then(function(){
+    window._analysisFen=fen;window._analysisTurn=state.turn;analysisLines={};
+    analyzing=true;
+    $("analyze").textContent="Analyzing…";
+    $("stopAnalyze").classList.remove("hidden");
+    $("analysisOut").classList.remove("hidden");
+    $("bestMove").textContent="Thinking…";$("lines").innerHTML="";
+    engine.postMessage("stop");
+    engine.postMessage("position fen "+fen);
+    engine.postMessage("go depth "+analysisDepth);
+  }).catch(function(){
+    $("analyze").disabled=false;$("analyze").textContent="Analyze — best move";
+    toast("Engine failed to load");
+  });
+};
+$("stopAnalyze").onclick=function(){if(engine)engine.postMessage("stop");};
+seg("segDepth",function(v){analysisDepth=+v;});
+
+/* ---------- PWA: install + share target ---------- */
+if("serviceWorker" in navigator){
+  navigator.serviceWorker.register("sw.js").catch(function(){});
+}
+var installPrompt=null;
+window.addEventListener("beforeinstallprompt",function(e){
+  e.preventDefault();installPrompt=e;$("installBtn").classList.remove("hidden");
+});
+$("installBtn").onclick=function(){
+  if(!installPrompt)return;
+  installPrompt.prompt();
+  installPrompt.userChoice.then(function(){$("installBtn").classList.add("hidden");});
+};
+if(/[?&]shared=1/.test(location.search)&&"caches" in window){
+  history.replaceState(null,"",location.pathname);
+  caches.open("chess-fen-shared").then(function(c){return c.match("./shared-image");})
+    .then(function(res){return res?res.blob():null;})
+    .then(function(blob){
+      if(blob)loadImage(new File([blob],"shared.png",{type:blob.type||"image/png"}));
+    }).catch(function(){});
+}
+
 buildPicker();renderBoard();renderHistory();
 </script>
 </body>
