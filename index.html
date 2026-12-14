@@ -1135,14 +1135,19 @@ seg("segTurn",function(v){
 function setOrient(v){
   if(v===state.orient)return;
   state.orient=v;
-  /* 180-degree rotation: preview pieces flip and the FEN follows */
+  /* Re-interpret the screenshot: the canonical board rotates 180 degrees
+     and the FEN follows. The preview view is deliberately NOT flipped
+     here — reversing the board AND flipping the view cancelled out, so
+     the pieces looked like they never moved. Keeping the view fixed
+     makes the toggle visibly flip the preview; Rotate board remains
+     the view-only flip. */
   state.board=state.board.slice().reverse();
   state.conf=state.conf.slice().reverse();
   state.sel=-1;$("picker").classList.remove("open");
-  state.view=v;
   $("segOrient").querySelectorAll("button").forEach(function(x){
     x.classList.toggle("on",x.dataset.v===v);});
   autoCastling();resetHistory();renderBoard();
+  toast(v==="b"?"Black at bottom in screenshot":"White at bottom in screenshot");
 }
 seg("segOrient",setOrient);
 $("flipBoard").onclick=function(){
