@@ -127,6 +127,7 @@ footer{text-align:center;color:var(--muted);font-size:13px;margin-top:26px;line-
 <div class="boardwrap">
 <div>
 <div id="board"></div>
+<button class="btn ghost" id="flipBoard" style="width:min(92vw,460px);margin-top:12px">↻ Rotate board</button>
 <div id="picker"><div class="lbl" id="pickerLbl">Choose piece</div><div class="pieces" id="pickerPieces"></div></div>
 </div>
 <div class="opts">
@@ -910,13 +911,22 @@ function seg(id,fn){
   });
 }
 seg("segTurn",function(v){state.turn=v;updateFen();});
-seg("segOrient",function(v){
+function setOrient(v){
   if(v===state.orient)return;
   state.orient=v;
+  /* 180-degree rotation: preview pieces flip and the FEN follows */
   state.board=state.board.slice().reverse();
   state.conf=state.conf.slice().reverse();
+  state.sel=-1;$("picker").classList.remove("open");
+  $("segOrient").querySelectorAll("button").forEach(function(x){
+    x.classList.toggle("on",x.dataset.v===v);});
   autoCastling();renderBoard();
-});
+}
+seg("segOrient",setOrient);
+$("flipBoard").onclick=function(){
+  setOrient(state.orient==="w"?"b":"w");
+  toast(state.orient==="b"?"Black at bottom":"White at bottom");
+};
 document.querySelectorAll(".castle").forEach(function(cb){cb.onchange=updateFen;});
 $("clearBoard").onclick=function(){
   state.board=new Array(64).fill(null);state.conf=new Array(64).fill(1);
