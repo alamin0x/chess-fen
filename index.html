@@ -327,65 +327,209 @@ function dilateMask(mask){
 /* Classify one square against cburnett mask templates.
    patch: TSxTS RGB array (Float32Array TS*TS*3), bg: [r,g,b] square colour. */
 function classifyPatch(patch,bg,templates){
-  var mask=new Uint8Array(TS*TS),maskCnt=0,lumSum=0,x,y,i;
+  var mask=new Uint8Array(TS*TS),occl=new Uint8Array(TS*TS);
+  var maskCnt=0,occlCnt=0,x,y,i;
   for(y=0;y<TS;y++)for(x=0;x<TS;x++){
     i=y*TS+x;
     if(x<2||y<2||x>=TS-2||y>=TS-2)continue;
     var dr=patch[i*3]-bg[0],dg=patch[i*3+1]-bg[1],db=patch[i*3+2]-bg[2];
-    /* exclude very saturated overlay pixels (video arrows / red rings):
-       board colours and piece fills are never this saturated */
+    /* Piece fills/outlines are near-achromatic (white/black/grey).
+       Coloured pixels far from the square colour are overlays: video
+       arrows, like/comment icons, coordinate labels, or a highlight
+       the bg estimate missed. Exclude them from the mask AND from
+       template scoring (partial matching), instead of letting an
+       icon blob become part of the "piece". */
     var mx=Math.max(patch[i*3],patch[i*3+1],patch[i*3+2]),
         mn=Math.min(patch[i*3],patch[i*3+1],patch[i*3+2]);
-    if(dr*dr+dg*dg+db*db>36*36&&mx-mn<=130){
-      mask[i]=1;maskCnt++;
-      lumSum+=_lum(patch[i*3],patch[i*3+1],patch[i*3+2]);
+    if(dr*dr+dg*dg+db*db>36*36){
+      if(mx-mn<=55){mask[i]=1;maskCnt++;}
+      else{occl[i]=1;occlCnt++;}
     }
   }
-  var frac=maskCnt/(TS*TS);
-  if(frac<0.02)return{piece:null,conf:0.95,frac:frac};
+  /* Translucent UI icons (like/comment buttons) are mid-luminance
+     grey-brown: neither white fill nor black fill/outline, and they
+     intrude from a square edge. Flood-fill such pixels from the
+     border; a large border-connected region is overlay, not piece.
+     (Piece grey shading is enclosed by outline, never border-connected.) */
+  var cand=new Uint8Array(TS*TS);
+  for(i=0;i<TS*TS;i++){
+    if(!mask[i])continue;
+    var ll2=_lum(patch[i*3],patch[i*3+1],patch[i*3+2]);
+    if(ll2>60&&ll2<180)cand[i]=1;
+  }
+  var seen=new Uint8Array(TS*TS),stack=[],region=[];
+  for(x=2;x<TS-2;x++){stack.push(2*TS+x);stack.push((TS-3)*TS+x);}
+  for(y=2;y<TS-2;y++){stack.push(y*TS+2);stack.push(y*TS+TS-3);}
+  while(stack.length){
+    var cur=stack.pop();
+    if(seen[cur]||!cand[cur])continue;
+    seen[cur]=1;region.push(cur);
+    var cx=cur%TS,cy=(cur-cx)/TS;
+    if(cx>2)stack.push(cur-1);
+    if(cx<TS-3)stack.push(cur+1);
+    if(cy>2)stack.push(cur-TS);
+    if(cy<TS-3)stack.push(cur+TS);
+  }
+  if(region.length>TS*TS*0.04){
+    for(i=0;i<region.length;i++){
+      mask[region[i]]=0;maskCnt--;
+      if(!occl[region[i]]){occl[region[i]]=1;occlCnt++;}
+    }
+  }
+  var frac=maskCnt/(TS*TS),occlFrac=occlCnt/(TS*TS);
+  if(frac<0.02)return{piece:null,conf:occlFrac>0.10?0.35:0.95,
+                      frac:frac,occl:occlFrac,alts:[]};
   var dm=dilateMask(mask);
   var scores={},interior={},j,t;
   for(j=0;j<templates.length;j++){
     t=templates[j];
-    var inter=0,hitT=0,hitM=0,k;
-    for(k=0;k<t.idx.length;k++)if(mask[t.idx[k]])inter++;
-    for(k=0;k<t.idx.length;k++)if(dm[t.idx[k]])hitT++;
+    var inter=0,hitT=0,hitM=0,occT=0,k;
+    for(k=0;k<t.idx.length;k++){
+      if(mask[t.idx[k]])inter++;
+      if(dm[t.idx[k]])hitT++;
+      if(occl[t.idx[k]])occT++;
+    }
     for(k=0;k<t.didx.length;k++)if(mask[t.didx[k]])hitM++;
-    var union=maskCnt+t.cnt-inter;
+    /* partial matching: template area hidden under an overlay does
+       not count against the piece, but too little visible template
+       is not evidence either */
+    var eff=Math.max(1,t.cnt-occT);
+    var visFrac=eff/t.cnt;
+    var union=maskCnt+eff-inter;
     var iou=union?inter/union:0;
-    var cov=((t.cnt?hitT/t.cnt:0)+(maskCnt?hitM/maskCnt:0))/2;
-    var s=iou*0.6+cov*0.4;
+    var cov=((hitT/eff)+(maskCnt?hitM/maskCnt:0))/2;
+    var s=(iou*0.6+cov*0.4)*(visFrac<0.35?visFrac/0.35:1);
     if(scores[t.piece]===undefined||s>scores[t.piece]){
       scores[t.piece]=s;
-      /* mean luminance INSIDE this template: white fill is bright, black
-         fill is dark, whatever the square colour. (Mask-only luminance
-         fails for white pieces on light squares: only the black outline
-         differs from the background, so the mask looks "black".) */
-      var brightIn=0,lumIn=0;
+      /* mean luminance INSIDE this template, overlay pixels skipped:
+         white fill is bright, black fill is dark, whatever the
+         square colour. */
+      var brightIn=0,lumIn=0,seen=0;
       for(k=0;k<t.idx.length;k++){
+        if(occl[t.idx[k]])continue;
         var pi=t.idx[k]*3;
         var ll=_lum(patch[pi],patch[pi+1],patch[pi+2]);
-        lumIn+=ll;
+        lumIn+=ll;seen++;
         if(ll>170)brightIn++;
       }
-      interior[t.piece]=t.cnt?[brightIn/t.cnt,lumIn/t.cnt]:[0,0];
+      interior[t.piece]=seen?[brightIn/seen,lumIn/seen]:[0,0];
     }
   }
-  var best=null,bestScore=-1,bestRaw=-1,second=-1;
-  Object.keys(scores).forEach(function(piece){
-    var raw=scores[piece],inn=interior[piece];
+  var alts=Object.keys(scores).map(function(piece){
+    var inn=interior[piece];
     var colEv=0.5*Math.max(-1,Math.min(1,(inn[0]-0.34)/0.25))
              +0.5*Math.max(-1,Math.min(1,(inn[1]-105)/55));
     var colBonus=0.18*(piece[0]==="w"?colEv:-colEv);
-    var s=raw+colBonus;
-    if(s>bestScore){second=bestScore;bestScore=s;bestRaw=raw;best=piece;}
-    else if(s>second)second=s;
+    return{piece:piece[0]==="w"?piece[1]:piece[1].toLowerCase(),
+           score:scores[piece]+colBonus,raw:scores[piece]};
+  }).sort(function(a,b){return b.score-a.score;});
+  var best=alts[0],second=alts[1]?alts[1].score:-1;
+  if(!best||best.raw<0.40)
+    return{piece:null,conf:occlFrac>0.10?0.35:0.5,frac:frac,
+           occl:occlFrac,score:best?best.score:0,alts:alts};
+  var conf=Math.max(0,Math.min(1,(best.score-0.35)/0.5+(best.score-second)*0.6));
+  /* a square partly covered by an icon/arrow is never certain */
+  if(occlFrac>0.10)conf=Math.min(conf,0.44);
+  else if(occlFrac>0.04)conf=Math.min(conf,0.65);
+  return{piece:best.piece,conf:conf,frac:frac,occl:occlFrac,
+         score:best.score,alts:alts};
+}
+
+/* Chess plausibility over the whole board (viewer coordinates).
+   Fixes the classic overlay errors: an icon read as a second king,
+   a pawn on the back rank, more pawns/pieces than the game allows.
+   A demoted square takes its next-best alternative (or empty) and
+   is marked unsure (red dot) so Mohammad can tap-correct it. */
+function applyPlausibility(res){
+  function demote(i,ban){
+    var cell=res[i],alts=cell.alts||[],pick=null;
+    cell._banned=cell._banned||{};
+    if(cell.piece)cell._banned[cell.piece]=1;
+    if((cell.occl||0)>0.25){pick=null;}
+    else for(var k=0;k<alts.length;k++){
+      if(cell._banned[alts[k].piece])continue;
+      if(ban&&ban(alts[k].piece))continue;
+      if(alts[k].raw>=0.40&&alts[k].score>=0.55){pick=alts[k];break;}
+      break;
+    }
+    cell.piece=pick?pick.piece:null;
+    if(pick)cell.score=pick.score;
+    cell.conf=Math.min(cell.conf,0.40);
+    cell.plausibilityFixed=true;
+  }
+  var i,p;
+  /* rescue: a square with a substantial piece-like mask that fell
+     just under the raw-score threshold (white piece on a near-white
+     square, slightly mis-boxed) is a piece, not empty — take the
+     best alternative and mark it unsure */
+  for(i=0;i<64;i++){
+    var cell=res[i];
+    if(!cell.piece&&cell.alts&&cell.alts.length&&
+       cell.alts[0].raw>=0.33&&(cell.frac||0)>=0.09&&(cell.occl||0)<=0.10){
+      cell.piece=cell.alts[0].piece;
+      cell.score=cell.alts[0].score;
+      cell.conf=Math.min(cell.conf,0.44);
+    }
+  }
+  /* pawns can never sit on rank 1/8 (viewer rows 0 and 7 either way) */
+  for(i=0;i<64;i++){
+    p=res[i].piece;
+    if((p==="P"||p==="p")&&(i<8||i>=56))
+      demote(i,function(q){return q==="P"||q==="p";});
+  }
+  /* at most one king per colour: keep the surest, demote the rest */
+  ["K","k"].forEach(function(king){
+    var kings=[];
+    for(i=0;i<64;i++)if(res[i].piece===king)kings.push(i);
+    if(kings.length<2)return;
+    kings.sort(function(a,b){return (res[b].score||0)-(res[a].score||0);});
+    for(var k=1;k<kings.length;k++)
+      demote(kings[k],function(q){return q===king;});
   });
-  if(!best||bestRaw<0.40)return{piece:null,conf:0.5,frac:frac,score:bestRaw};
-  var isWhite=best[0]==="w";
-  var type=best[1];
-  var conf=Math.max(0,Math.min(1,(bestScore-0.35)/0.5+(bestScore-second)*0.6));
-  return{piece:isWhite?type:type.toLowerCase(),conf:conf,frac:frac,score:bestScore};
+  /* at most 8 pawns and 16 pieces per colour */
+  [["P",8],["p",8]].forEach(function(cfg){
+    var idxs=[];
+    for(i=0;i<64;i++)if(res[i].piece===cfg[0])idxs.push(i);
+    if(idxs.length<=cfg[1])return;
+    idxs.sort(function(a,b){return (res[a].score||0)-(res[b].score||0);});
+    for(var k=0;k<idxs.length-cfg[1];k++)
+      demote(idxs[k],function(q){return q===cfg[0];});
+  });
+  [true,false].forEach(function(white){
+    var idxs=[];
+    for(i=0;i<64;i++){
+      p=res[i].piece;
+      if(p&&(p===p.toUpperCase())===white)idxs.push(i);
+    }
+    if(idxs.length<=16)return;
+    idxs.sort(function(a,b){return (res[a].score||0)-(res[b].score||0);});
+    for(var k=0;k<idxs.length-16;k++)demote(idxs[k],null);
+  });
+  /* promotion budget: pieces beyond the starting set (Q1 R2 B2 N2)
+     need missing pawns. Excess lowest-scoring duplicates demote. */
+  [true,false].forEach(function(white){
+    var pawns=0,counts={Q:[],R:[],B:[],N:[]};
+    for(i=0;i<64;i++){
+      p=res[i].piece;
+      if(!p||(p===p.toUpperCase())!==white)continue;
+      var t=p.toUpperCase();
+      if(t==="P")pawns++;
+      else if(counts[t])counts[t].push(i);
+    }
+    var budget=Math.max(0,8-pawns),excess=[];
+    [["Q",1],["R",2],["B",2],["N",2]].forEach(function(cfg){
+      var arr=counts[cfg[0]].slice().sort(function(a,b){
+        return (res[b].score||0)-(res[a].score||0);});
+      for(var k=cfg[1];k<arr.length;k++)excess.push(arr[k]);
+    });
+    if(excess.length<=budget)return;
+    excess.sort(function(a,b){return (res[a].score||0)-(res[b].score||0);});
+    for(var k=0;k<excess.length-budget;k++){
+      var bad=res[excess[k]].piece;
+      demote(excess[k],function(q){return q===bad;});
+    }
+  });
+  return res;
 }
 
 
@@ -840,6 +984,7 @@ function getFen(){
       try{
         if(!state.box)state.box=refineByClassify(state.imgData.data,state.imgW,state.imgH,refineBox(state.imgData.data,state.imgW,state.imgH,detectBoard(state.imgData.data,state.imgW,state.imgH)),templates);
         var res=classifyBoard(state.imgData.data,state.imgW,state.imgH,state.box,templates);
+        applyPlausibility(res);
         if(!boardConfidence(state.imgData.data,state.imgW,state.imgH,state.box,res).ok){
           /* Not a chess board: clear everything, show no wrong FEN.
              Box + manual adjust stay visible so a real board that was
