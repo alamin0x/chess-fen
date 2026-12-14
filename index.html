@@ -642,7 +642,7 @@ function pieceURL(name){
 }
 function pieceName(p){return (p===p.toUpperCase()?"w":"b")+p.toUpperCase();}
 
-var state={board:new Array(64).fill(null),conf:new Array(64).fill(1),turn:"w",orient:"w",
+var state={board:new Array(64).fill(null),conf:new Array(64).fill(1),turn:"w",orient:"w",view:"w",
            img:null,imgData:null,imgW:0,imgH:0,box:null,sel:-1,detected:false};
 
 /* Render cburnett SVGs into mask templates at several scales/offsets. */
@@ -686,15 +686,20 @@ function hideToast(){var t=$("toast");clearTimeout(t._h);t.classList.remove("sho
 
 /* ---------- board preview (fixed lichess-style grid) ---------- */
 function renderBoard(){
+  /* state.board is always canonical (a8 top-left). state.view only flips
+     how it is drawn: black-bottom shows h..a along the bottom and ranks
+     1..8 down the left side. Rotating the view never changes the FEN. */
   var b=$("board");b.innerHTML="";
+  var flip=state.view==="b";
   for(var r=0;r<8;r++)for(var c=0;c<8;c++){
+    var idx=flip?(7-r)*8+(7-c):r*8+c;
     (function(idx,r,c){
       var btn=document.createElement("button");
       btn.className="sq "+(((r+c)%2===0)?"light":"dark")+(state.sel===idx?" sel":"");
       if(c===0){var s1=document.createElement("span");s1.className="coord rank";
-        s1.textContent=8-r;btn.appendChild(s1);}
+        s1.textContent=flip?r+1:8-r;btn.appendChild(s1);}
       if(r===7){var s2=document.createElement("span");s2.className="coord file";
-        s2.textContent="abcdefgh"[c];btn.appendChild(s2);}
+        s2.textContent="abcdefgh"[flip?7-c:c];btn.appendChild(s2);}
       var p=state.board[idx];
       if(p){
         var img=document.createElement("img");
@@ -706,7 +711,7 @@ function renderBoard(){
       }
       btn.onclick=function(){selectSquare(idx);};
       b.appendChild(btn);
-    })(r*8+c,r,c);
+    })(idx,r,c);
   }
   updateFen();
 }
@@ -801,6 +806,7 @@ function getFen(){
         var conf=res.map(function(r){return r.conf;});
         if(state.orient==="b"){board=board.slice().reverse();conf=conf.slice().reverse();}
         state.board=board;state.conf=conf;state.detected=true;state.sel=-1;
+        state.view=state.orient; /* preview from the screenshot's side */
         $("picker").classList.remove("open");
         autoCastling();renderBoard();
         $("box").classList.remove("hidden");
@@ -918,14 +924,18 @@ function setOrient(v){
   state.board=state.board.slice().reverse();
   state.conf=state.conf.slice().reverse();
   state.sel=-1;$("picker").classList.remove("open");
+  state.view=v;
   $("segOrient").querySelectorAll("button").forEach(function(x){
     x.classList.toggle("on",x.dataset.v===v);});
   autoCastling();renderBoard();
 }
 seg("segOrient",setOrient);
 $("flipBoard").onclick=function(){
-  setOrient(state.orient==="w"?"b":"w");
-  toast(state.orient==="b"?"Black at bottom":"White at bottom");
+  /* Rotate = view flip only: board, pieces and coordinate labels turn
+     180 degrees together; the position and FEN stay exactly the same. */
+  state.view=state.view==="w"?"b":"w";
+  renderBoard();
+  toast(state.view==="b"?"Black at bottom":"White at bottom");
 };
 document.querySelectorAll(".castle").forEach(function(cb){cb.onchange=updateFen;});
 $("clearBoard").onclick=function(){
