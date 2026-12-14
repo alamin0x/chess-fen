@@ -29,15 +29,22 @@ h1 .g{color:var(--green2)}
 .btn.big{width:100%;padding:17px;font-size:19px;margin-top:14px}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .hidden{display:none!important}
-#stage{position:relative;margin:0 auto;max-width:640px;touch-action:none;user-select:none}
-#shot{width:100%;display:block;border-radius:8px}
-#box{position:absolute;border:3px solid var(--green2);border-radius:3px;box-shadow:0 0 0 9999px rgba(0,0,0,.45);cursor:move}
+/* Scrolling over the screenshot must scroll the page, never drag the box.
+   Box dragging is opt-in: only inside the manual-adjust mode below. */
+#stage{position:relative;margin:0 auto;max-width:640px;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+#shot{width:100%;display:block;border-radius:8px;touch-action:pan-y;pointer-events:none}
+#box{position:absolute;border:3px solid var(--green2);border-radius:3px;box-shadow:0 0 0 9999px rgba(0,0,0,.45);pointer-events:none;touch-action:pan-y}
+#stageWrap.adjusting #box{pointer-events:auto;touch-action:none;cursor:move}
+#stageWrap.adjusting .handle{pointer-events:auto;touch-action:none}
+.getfen-sticky{position:sticky;bottom:12px;z-index:20;padding-top:2px}
+.getfen-sticky .btn.big{box-shadow:0 3px 0 #3f6216,0 8px 24px rgba(0,0,0,.55)}
 #box .grid{position:absolute;inset:0;background:
  repeating-linear-gradient(to right,transparent 0,transparent calc(12.5% - 1px),rgba(125,179,58,.6) calc(12.5% - 1px),rgba(125,179,58,.6) 12.5%),
  repeating-linear-gradient(to bottom,transparent 0,transparent calc(12.5% - 1px),rgba(125,179,58,.6) calc(12.5% - 1px),rgba(125,179,58,.6) 12.5%)}
-.handle{position:absolute;width:28px;height:28px;background:var(--green2);border:3px solid #1c2b0c;border-radius:50%;cursor:nwse-resize;z-index:2}
-.handle.nw{left:-15px;top:-15px}.handle.ne{right:-15px;top:-15px;cursor:nesw-resize}
-.handle.sw{left:-15px;bottom:-15px;cursor:nesw-resize}.handle.se{right:-15px;bottom:-15px}
+.handle{position:absolute;width:34px;height:34px;background:var(--green2);border:3px solid #1c2b0c;border-radius:50%;cursor:nwse-resize;z-index:2;pointer-events:none;touch-action:pan-y}
+#stageWrap:not(.adjusting) .handle{opacity:.55}
+.handle.nw{left:-18px;top:-18px}.handle.ne{right:-18px;top:-18px;cursor:nesw-resize}
+.handle.sw{left:-18px;bottom:-18px;cursor:nesw-resize}.handle.se{right:-18px;bottom:-18px}
 .hint{color:var(--muted);font-size:13px;line-height:1.55;margin-top:10px}
 details{margin-top:12px}
 summary{color:var(--muted);font-size:14px;cursor:pointer}
@@ -97,14 +104,15 @@ footer{text-align:center;color:var(--muted);font-size:13px;margin-top:26px;line-
 </div>
 <input type="file" id="file" accept="image/*" class="hidden">
 <div id="stageWrap" class="hidden">
+<button class="btn big getFenBtn" id="getFenTop" style="margin:0 0 14px">Get FEN</button>
 <div id="stage">
-<img id="shot" alt="Your screenshot">
+<img id="shot" alt="Your screenshot" draggable="false">
 <div id="box" class="hidden"><div class="grid"></div>
 <div class="handle nw" data-h="nw"></div><div class="handle ne" data-h="ne"></div>
 <div class="handle sw" data-h="sw"></div><div class="handle se" data-h="se"></div>
 </div>
 </div>
-<button class="btn big" id="getFen">Get FEN</button>
+<div class="getfen-sticky"><button class="btn big getFenBtn" id="getFen">Get FEN</button></div>
 <details id="adjust" class="hidden">
 <summary>Board box not fitting? Adjust it manually</summary>
 <div class="sliders">
@@ -112,7 +120,7 @@ footer{text-align:center;color:var(--muted);font-size:13px;margin-top:26px;line-
 <label>Up / Down<input type="range" id="slY" min="0" max="1000" value="0"></label>
 <label>Board size<input type="range" id="slS" min="50" max="1000" value="500"></label>
 </div>
-<p class="hint">Drag the green box (or its corners) so it fits the board exactly — the grid lines should sit on the square borders. Then press Get FEN again.</p>
+<p class="hint">Adjust mode is on: drag the green box (or its corner handles) so it fits the board exactly — the grid lines should sit on the square borders. Close this section to scroll over the image normally again. Then press Get FEN again.</p>
 <div class="row"><button class="btn ghost small" id="redetect">↻ Auto-detect board again</button></div>
 </details>
 <div class="row" style="margin-top:12px"><button class="btn ghost small" id="newimg">New image</button></div>
@@ -749,6 +757,10 @@ function updateFen(){
 }
 
 /* ---------- image + detection flow ---------- */
+function setGetFenButtons(text,disabled){
+  document.querySelectorAll(".getFenBtn").forEach(function(b){
+    b.textContent=text;b.disabled=!!disabled;});
+}
 function loadImage(file){
   if(!file||!/^image\//.test(file.type)){toast("That is not an image");return;}
   var url=URL.createObjectURL(file),img=new Image();
@@ -765,7 +777,9 @@ function loadImage(file){
     $("stageWrap").classList.remove("hidden");
     $("box").classList.add("hidden");
     $("adjust").classList.add("hidden");
-    $("getFen").textContent="Get FEN";
+    $("adjust").open=false;
+    $("stageWrap").classList.remove("adjusting");
+    setGetFenButtons("Get FEN",false);
     buildTemplates(); /* warm up while user looks at the image */
   };
   img.src=url;
@@ -774,8 +788,7 @@ var busy=false;
 function getFen(){
   if(!state.imgData||busy)return;
   busy=true;
-  var btn=$("getFen");
-  btn.disabled=true;btn.textContent="Detecting…";
+  setGetFenButtons("Detecting…",true);
   /* let the button paint before the heavy work */
   setTimeout(function(){
     buildTemplates().then(function(templates){
@@ -801,13 +814,15 @@ function getFen(){
         $("box").classList.remove("hidden");
         $("adjust").classList.remove("hidden");
         syncBoxUI();
-        btn.textContent="Get FEN again";
+        setGetFenButtons("Get FEN again",false);
         toast("Position detected ✓ Check the red dots");
         $("posCard").scrollIntoView({behavior:"smooth",block:"start"});
       }catch(e){
         toast("Detection failed — try a clearer screenshot");
       }finally{
-        busy=false;btn.disabled=false;
+        busy=false;
+        if($("getFen").textContent==="Detecting…")
+          setGetFenButtons(state.detected?"Get FEN again":"Get FEN",false);
       }
     });
   },40);
@@ -834,7 +849,8 @@ function clampBox(){
   function pos(e){var r=$("stage").getBoundingClientRect();
     return{x:(e.clientX-r.left)/r.width*state.imgW,y:(e.clientY-r.top)/r.height*state.imgH};}
   $("box").addEventListener("pointerdown",function(e){
-    if(!state.box)return;
+    /* Only in explicit manual-adjust mode — otherwise touches scroll the page */
+    if(!state.box||!$("stageWrap").classList.contains("adjusting"))return;
     var h=e.target.dataset?e.target.dataset.h:null;
     drag={mode:h||"move",start:pos(e),box:Object.assign({},state.box)};
     e.preventDefault();
@@ -861,6 +877,12 @@ function clampBox(){
 $("drop").onclick=function(){$("file").click();};
 $("file").onchange=function(e){loadImage(e.target.files[0]);};
 $("getFen").onclick=getFen;
+$("getFenTop").onclick=getFen;
+$("adjust").addEventListener("toggle",function(){
+  /* Dragging the box is only possible while this section is open;
+     closing it returns the image to normal scroll-over behaviour. */
+  $("stageWrap").classList.toggle("adjusting",$("adjust").open);
+});
 ["dragover","dragenter"].forEach(function(ev){
   document.addEventListener(ev,function(e){e.preventDefault();$("drop").classList.add("over");});
 });
@@ -877,7 +899,8 @@ document.addEventListener("paste",function(e){
 });
 $("redetect").onclick=function(){state.box=null;getFen();};
 $("newimg").onclick=function(){
-  $("stageWrap").classList.add("hidden");$("drop").classList.remove("hidden");
+  $("stageWrap").classList.add("hidden");$("stageWrap").classList.remove("adjusting");
+  $("adjust").open=false;$("drop").classList.remove("hidden");
   state.img=null;state.imgData=null;state.box=null;state.detected=false;$("file").value="";
 };
 [["slX",function(v){state.box.x=v/1000*state.imgW;}],
