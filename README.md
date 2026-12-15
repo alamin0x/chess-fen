@@ -1,19 +1,20 @@
-# Chess Screenshot to FEN
+# ♟️ Screenshot FEN
 
-Share or upload a chess screenshot — the position is detected on-device
-and you get the FEN to copy into your practice app. That is all it does.
+**Upload a chess screenshot, get the exact FEN. Fully on-device.**
 
-- Lichess-style board (fixed 8x8 grid) with cburnett pieces
-- Detection matches the actual cburnett piece artwork against each square
-- Tap any square to correct a piece; red dot = unsure detection
-- Rotate board, side to move, orientation and castling options
-- **Install / share:** PWA with share target. In Chrome on Android tap
-  "Install app" (or menu -> Add to Home screen). After installing, sharing
-  an image from the gallery/video apps to "Screenshot FEN" opens the site
-  with the image already loaded and auto-detected.
-- Copy FEN
+### 🔗 Live: https://alamin0x.github.io/chess-fen/
 
-Live: https://alamin0x.github.io/chess-fen/
+## How it works
+1. Share or upload a screenshot of any chess position (video, Lichess, Chess.com)
+2. The board and pieces are detected automatically — nothing leaves your phone
+3. Copy the FEN and paste it into your analysis app
 
-Pieces: cburnett set by Colin M. L. Burnett (GPLv2+ / BSD), via Lichess.
-Made by Mohammad Al Amin. For personal use only.
+## Features
+- Auto board detection with orientation recognition (White/Black at bottom)
+- Handles highlights, arrows and video icons covering squares
+- Unsure squares are marked so you can tap and correct them
+- Rotate board view, side-to-move and castling options
+- Installable PWA — share a screenshot straight into the app
+- No chess board in the picture? It tells you instead of guessing
+
+Made by **Mohammad Al Amin** — for personal use.
