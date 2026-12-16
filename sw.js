@@ -4,10 +4,10 @@
      then redirects to the page, which picks it up and auto-detects.
    - Caches the app shell for offline use. */
 "use strict";
-var CACHE = "chess-fen-v5";
+var CACHE = "chess-fen-v6";
 var SHARE_CACHE = "chess-fen-shared";
 var SHELL = ["./", "./index.html", "./manifest.webmanifest",
-             "./icons/icon-192.png", "./icons/icon-512.png"];
+             "./icons/icon-192.png", "./icons/icon-512.png", "./icons/icon-180.png"];
 
 self.addEventListener("install", function (e) {
   e.waitUntil(
